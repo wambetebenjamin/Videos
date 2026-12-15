@@ -1,0 +1,6 @@
+analysis-output/
+*.mp4
+*.mov
+*.mkv
+*.webm
+__pycache__/
