@@ -122,14 +122,23 @@ def font(bold: bool, size: int) -> ImageFont.FreeTypeFont:
     sys.exit(f"font not found: {name} (install fonts-dejavu-core)")
 
 
+_GRADIENT_CACHE: Image.Image | None = None
+
+
 def gradient_image(width=W, height=H) -> Image.Image:
-    """Vertical deep-navy gradient #0A192F -> #112240."""
+    """Vertical deep-navy gradient #0A192F -> #112240 (cached — reused everywhere)."""
+    global _GRADIENT_CACHE
+    if _GRADIENT_CACHE is not None and width == W and height == H:
+        return _GRADIENT_CACHE.copy()
     top = np.array(NAVY_TOP, dtype=np.float64)
     bot = np.array(NAVY_BOT, dtype=np.float64)
     t = np.linspace(0.0, 1.0, height)[:, None, None]
     rows = top * (1.0 - t) + bot * t
     arr = np.repeat(rows, width, axis=1).astype(np.uint8)
-    return Image.fromarray(arr)
+    img = Image.fromarray(arr)
+    if width == W and height == H:
+        _GRADIENT_CACHE = img
+    return img
 
 
 def wrap_text(draw, text, fnt, max_w):
@@ -394,10 +403,35 @@ def build_audio_track(total: float, out_wav: Path):
 # --------------------------------------------------------------------------
 # scenes
 # --------------------------------------------------------------------------
-def ease_smooth(p: float) -> float:
-    """Smoothstep — gentle start and end for the directional slides."""
-    p = min(max(p, 0.0), 1.0)
-    return p * p * (3 - 2 * p)
+def write_scene(clip, path: Path, label: str):
+    """Render one scene on its own — keeps peak memory low (moviepy
+    CompositeVideoClip objects are expensive, so never hold many at once)."""
+    if not path.exists():
+        clip.write_videofile(
+            str(path), fps=FPS, codec="libx264", audio=False,
+            preset="faster", pixel_format="yuv420p",
+            ffmpeg_params=["-crf", "16"], threads=2, logger=None)
+    print(f"  scene {label} -> {path.name}", flush=True)
+
+
+def ffmpeg_xfade(files, durs, out: Path):
+    """Join scenes: 0.8 s cross-dissolves alternating with directional slides."""
+    inputs = []
+    for f in files:
+        inputs += ["-i", str(f)]
+    parts, prev, acc = [], "[0:v]", durs[0]
+    for k in range(1, len(files)):
+        offset = acc - TRANS * k
+        transition = "fade" if k % 2 == 1 else "slideleft"
+        label = f"[v{k}]" if k < len(files) - 1 else "[vout]"
+        parts.append(f"{prev}[{k}:v]xfade=transition={transition}:"
+                     f"duration={TRANS}:offset={offset:.3f}{label}")
+        prev = label
+        acc += durs[k]
+    run([FFMPEG, "-y", "-loglevel", "error", *inputs,
+         "-filter_complex", ";".join(parts), "-map", "[vout]",
+         "-c:v", "libx264", "-preset", "faster", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-r", "30", str(out)])
 
 
 def build_intro(books, work: Path):
@@ -462,40 +496,6 @@ def build_outro(work: Path):
     return CompositeVideoClip([grad, txt], size=(W, H)).with_duration(OUTRO_DUR)
 
 
-def assemble(scenes, total_hint=None):
-    """Chain scenes with alternating cross-dissolve / directional slide."""
-    from moviepy import CompositeVideoClip, vfx
-
-    starts = [0.0]
-    for k in range(1, len(scenes)):
-        starts.append(starts[-1] + scenes[k - 1].duration - TRANS)
-    total = starts[-1] + scenes[-1].duration
-
-    layered = []
-    for k, scene in enumerate(scenes):
-        slide_in = k > 0 and k % 2 == 0           # boundary k is a slide
-        slide_out = k < len(scenes) - 1 and (k + 1) % 2 == 0
-        dur = scene.duration
-
-        if slide_in or slide_out:
-            def make_pos(dur=dur, si=slide_in, so=slide_out):
-                def pos(t):
-                    x = 0.0
-                    if si and t < TRANS:
-                        x = W * (1 - ease_smooth(t / TRANS))
-                    elif so and t > dur - TRANS:
-                        x = -W * ease_smooth((t - (dur - TRANS)) / TRANS)
-                    return (int(round(x)), 0)
-                return pos
-            scene = scene.with_position(make_pos())
-        elif k > 0:
-            scene = scene.with_effects([vfx.CrossFadeIn(TRANS)])
-
-        layered.append(scene.with_start(starts[k]))
-
-    return CompositeVideoClip(layered, size=(W, H)).with_duration(total)
-
-
 # --------------------------------------------------------------------------
 # main
 # --------------------------------------------------------------------------
@@ -547,23 +547,34 @@ def main():
         book_assets.append((zoom, card_png, card_size))
         print(f"  [{i:02d}/{len(books)}] {book['title'][:52]}")
 
-    # scenes
-    print("assembling scenes ...")
-    intro = build_intro(books, work)
-    book_scenes = [build_book_scene(z, c, s) for z, c, s in book_assets]
-    outro = build_outro(work)
-    master = assemble([intro, *book_scenes, outro])
-    total = master.duration
+    # render each scene on its own (low memory), then join with ffmpeg xfade
+    import gc
+
+    scenes_dir = work / "scenes"
+    scenes_dir.mkdir(exist_ok=True)
+    scene_files = []
+
+    def render_scene(clip, name, label):
+        path = scenes_dir / f"{name}_{round(clip.duration * FPS)}f.mp4"
+        write_scene(clip, path, label)
+        scene_files.append(path)
+        del clip
+        gc.collect()
+
+    print("rendering scenes ...")
+    render_scene(build_intro(books, work), "00", "intro")
+    for i, (zoom, card_png, card_size) in enumerate(book_assets, 1):
+        render_scene(build_book_scene(zoom, card_png, card_size),
+                     f"{i:02d}", f"book {i}/{len(books)}")
+    render_scene(build_outro(work), "21", "outro")
+
+    durations = [probe_duration(p) for p in scene_files]
+    total = sum(durations) - TRANS * (len(durations) - 1)
     print(f"total duration: {total:.2f}s ({int(total // 60)}:{total % 60:05.2f})")
 
-    # render video (audio added by ffmpeg afterwards)
     silent = OUTPUT_DIR / "_video_silent.mp4"
-    print("rendering video ...")
-    master.write_videofile(
-        str(silent), fps=FPS, codec="libx264", audio=False,
-        preset="faster", pixel_format="yuv420p",
-        ffmpeg_params=["-crf", "20"],
-        threads=os.cpu_count() or 4, logger="bar")
+    print("joining scenes (cross-dissolves + slides) ...")
+    ffmpeg_xfade(scene_files, durations, silent)
 
     # looped, faded background music (keyed by duration — never reuse a stale track)
     print("building audio track ...")
