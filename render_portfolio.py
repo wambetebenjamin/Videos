@@ -18,6 +18,7 @@ Contact line baked at the top of every frame (standing request).
 """
 import glob
 import hashlib
+import json
 import math
 import os
 import subprocess
@@ -30,7 +31,9 @@ from moviepy.video.fx import FadeIn, FadeOut
 
 # --------------------------------------------------------------- constants
 W, H, FPS = 1080, 1920, 25
-D_OPEN, D_BOOK, D_BREAK, D_CLOSE = 7.0, 18.0, 4.0, 9.0
+D_OPEN, D_BOOK, D_BREAK, D_CLOSE = 7.0, 10.0, 4.0, 9.0
+LAND_CY = 810                       # cover centre (leaves room for captions)
+TITLE_Y1, TITLE_Y2, AUTHOR_Y = 1556, 1630, 1712
 BOOKS_DIR = "assets/books"
 MUSIC = "assets/music/bg.mp3"
 OUT = "output/neno_publishers_portfolio.mp4"
@@ -408,7 +411,7 @@ def cover_png(idx, cover_path):
     if os.path.exists(path):
         return path
     cov = Image.open(cover_path).convert("RGBA")
-    cov = ImageOps.contain(cov, (int(W * 0.85), 1580), Image.LANCZOS)
+    cov = ImageOps.contain(cov, (int(W * 0.85), 1300), Image.LANCZOS)
     pad, drop = 46, 30
     canvas = Image.new("RGBA", (cov.width + 2 * pad, cov.height + pad + 70),
                        (0, 0, 0, 0))
@@ -458,22 +461,21 @@ def render_open(still):
     return dest
 
 
-def render_book(idx, bg_path, cover_path, n_books):
+def render_book(idx, bg_path, cover_path, n_books, title, author):
     dest = os.path.join(SCENES, f"{TAG}_book{idx:02d}_{int(D_BOOK*FPS)}f.mp4")
     if os.path.exists(dest):
         return dest
     base = ImageClip(np.array(Image.open(bg_path))).with_duration(D_BOOK)
     im = Image.open(cover_path)
     w, h = im.size
-    land_x, land_y = (W - w) // 2, (H - h) // 2
-    ENTR = 1.4                       # slow, graceful entrance
-    FLOAT = 20                       # px drift up over the whole slide
+    land_x, land_y = (W - w) // 2, int(LAND_CY - h / 2)
+    ENTR = 1.4                       # graceful entrance
+    FLOAT = 16                       # px drift up over the slide
 
     def breathe(t):
-        # barely-there life after the entrance
         if t <= ENTR:
             return 1.0
-        return 1 + 0.006 * math.sin(2 * math.pi * (t - ENTR) / 14.0)
+        return 1 + 0.007 * math.sin(2 * math.pi * (t - ENTR) / 9.0)
 
     if idx % 5 == 0:
         def ent(t):
@@ -485,7 +487,7 @@ def render_book(idx, bg_path, cover_path, n_books):
         def pos(t, w=w, h=h):
             s = sc(t)
             fl = FLOAT * min(1.0, t / D_BOOK)
-            return (int(W / 2 - w * s / 2), int(H / 2 - h * s / 2 - fl))
+            return (int(W / 2 - w * s / 2), int(LAND_CY - h * s / 2 - fl))
         cover = (img_clip(cover_path).with_duration(D_BOOK)
                  .resized(sc).with_position(pos))
     else:
@@ -505,11 +507,39 @@ def render_book(idx, bg_path, cover_path, n_books):
         cover = (img_clip(cover_path).with_duration(D_BOOK)
                  .resized(breathe).with_position(pos))
 
-    comp = CompositeVideoClip([base, cover], size=(W, H)) \
+    # ---- animated captions: title letters stagger in, then author ----
+    tf = None
+    for size in (40, 36, 32):
+        tf = mkfont("playfair", size, ("Bold",))
+        if len(_wrap(title, tf, 960)) <= 2:
+            break
+    lines = _wrap(title, tf, 960)
+    tsize = size
+    caption = []
+    n_vis = 0
+    t0 = 0.8
+    for li, line in enumerate(lines):
+        clips, _ = letter_line(
+            line, "playfair", ("Bold",), tsize, WHITE + (255,), spacing=1,
+            shadow=SHADOW_W, y=TITLE_Y1 + li * 74, t0=t0 + n_vis * 0.03,
+            step=0.03, rise=24, rise_dur=0.5, scene_dur=D_BOOK, fin=0.4)
+        caption += clips
+        n_vis += len(clips)
+    if author:
+        clips, _ = letter_line(
+            f"\u2014 {author}", "playfair_i", ("Italic",), 28,
+            GOLD + (255,), spacing=1, glow=GLOW_G,
+            shadow=(0, 2, (0, 0, 0), 140), y=AUTHOR_Y,
+            t0=t0 + n_vis * 0.03 + 0.35, step=0.028, rise=18,
+            rise_dur=0.45, scene_dur=D_BOOK, fin=0.4)
+        caption += clips
+
+    comp = CompositeVideoClip([base, cover] + caption, size=(W, H)) \
         .with_duration(D_BOOK)
     encode(comp, dest)
     comp.close()
-    log(f"  scene book {idx}/{n_books} ->", os.path.basename(dest))
+    log(f"  scene book {idx}/{n_books} -> {os.path.basename(dest)} "
+        f"({len(caption)} caption letters)")
     return dest
 
 
@@ -680,6 +710,10 @@ def main():
     if not os.path.exists(MUSIC):
         raise SystemExit("missing music")
 
+    with open("assets/books.json", encoding="utf-8") as fh:
+        meta = json.load(fh)
+    by_file = {m["file"]: m for m in meta}
+
     n = len(books)
     transitions = build_transitions(n, quick)
     breaks = sum(1 for k in range(1, n + 1)
@@ -705,7 +739,10 @@ def main():
     log("rendering scenes ...")
     files = [render_open(open_still)]
     for i in range(1, n + 1):
-        files.append(render_book(i, bgs[i - 1], covers[i - 1], n))
+        m = by_file.get(os.path.basename(books[i - 1]), {})
+        files.append(render_book(i, bgs[i - 1], covers[i - 1], n,
+                                 m.get("title", ""),
+                                 m.get("author", "")))
         if (i % 20 == 0) or (quick and i == n):
             files.append(render_break(break_still))
     files.append(render_close(close_still))
