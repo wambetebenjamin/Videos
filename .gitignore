@@ -1,1 +1,21 @@
-34826-403777550_medium.mp4
+# render output (uploaded as a workflow artifact, not committed)
+output/
+
+# workspace scratch — not part of the pipeline
+google_drive/
+pptx_full/
+pptx_test/
+neno_project/
+frames_original/
+introcheck/
+image-search/
+qc/
+qc_strip/
+*.wav
+contact_sheet.jpg
+labeled_sheet.jpg
+mid_ref*.png
+outro*.png
+asset_*.png
+bg_song.wav
+Neno Publishers - Complete Book Portfolio.mp4
