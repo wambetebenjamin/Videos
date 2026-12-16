@@ -42,7 +42,7 @@ SCENES = os.path.join(WORK, "scenes")
 STILLS = os.path.join(WORK, "stills")
 BGS = os.path.join(WORK, "bgs")
 TEXTS = os.path.join(WORK, "texts")
-TAG = "r3"
+TAG = "r5"
 
 WARM = (26, 16, 8)               # #1A1008
 GOLD = (238, 190, 84)
@@ -115,6 +115,45 @@ def _cache_path(prefix, *parts):
     return os.path.join(TEXTS, f"{TAG}_{prefix}_{h}.png")
 
 
+def gold_gradient(im, top=(255, 233, 168), bot=(211, 152, 52)):
+    """Recolor opaque pixels with a vertical gold gradient (keeps alpha)."""
+    a = im.getchannel("A")
+    h = max(1, im.height)
+    grad = Image.new("RGB", (1, h))
+    gd = ImageDraw.Draw(grad)
+    for y in range(h):
+        p = y / (h - 1) if h > 1 else 0
+        c = tuple(int(top[i] + (bot[i] - top[i]) * p) for i in range(3))
+        gd.point((0, y), fill=c)
+    grad = grad.resize(im.size)
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    out.paste(grad, (0, 0), a)
+    return out
+
+
+def particle_clip(dur, seed=7, n=26):
+    """Drifting warm dust/bokeh motes — keeps every scene alive."""
+    rng = np.random.RandomState(seed)
+    dots = [dict(x0=rng.uniform(0, W), y0=rng.uniform(0, H + 120),
+                 r=rng.uniform(2.5, 7.5), spd=rng.uniform(7, 24),
+                 per=rng.uniform(4.5, 10.0), ph=rng.uniform(0, 6.28),
+                 a=int(rng.uniform(26, 88))) for _ in range(n)]
+
+    def frame(t):
+        im = Image.new("L", (W, H), 0)
+        d = ImageDraw.Draw(im)
+        for p in dots:
+            y = (p["y0"] - p["spd"] * t) % (H + 140) - 70
+            x = p["x0"] + 11 * math.sin(2 * math.pi * t / p["per"] + p["ph"])
+            r = p["r"]
+            d.ellipse([x - r, y - r, x + r, y + r], fill=p["a"])
+        return np.asarray(im, dtype=np.float32) / 255.0
+
+    mask = VideoClip(frame_function=frame, is_mask=True).with_duration(dur)
+    return (ColorClip(size=(W, H), color=(255, 231, 185))
+            .with_mask(mask).with_duration(dur))
+
+
 # ------------------------------------------------------------ text raster
 def _wrap(text, f, max_w):
     words, lines, cur = text.split(), [], ""
@@ -132,13 +171,13 @@ def _wrap(text, f, max_w):
 
 def text_png(text, fkey, styles, size, color, spacing=0, wrap_w=None,
              line_gap=1.3, pad=18, shadow=None, glow=None, smallcaps=False,
-             out=None):
-    """Rasterize text with optional letter-spacing, wrapping, drop shadow and
-    outer glow. `fkey` selects the font file, `styles` the variation weight."""
+             gold_grad=False, out=None):
+    """Rasterize text with optional letter-spacing, wrapping, drop shadow,
+    outer glow and vertical gold-gradient fill."""
     if out and os.path.exists(out):
         return out
     out = out or _cache_path("txt", text, fkey, styles, size, color, spacing,
-                             wrap_w, shadow, glow, smallcaps)
+                             wrap_w, shadow, glow, smallcaps, gold_grad)
     if os.path.exists(out):
         return out
     f = mkfont(fkey, size, styles if isinstance(styles, (list, tuple))
@@ -165,6 +204,8 @@ def text_png(text, fkey, styles, size, color, spacing=0, wrap_w=None,
     canvas = Image.new("RGBA", (cw, ch_), (0, 0, 0, 0))
     for i, im in enumerate(rendered):
         canvas.alpha_composite(im, ((cw - im.width) // 2, i * lh))
+    if gold_grad:
+        canvas = gold_gradient(canvas)
 
     if glow:
         gcol, gradius, galpha = glow
@@ -207,10 +248,12 @@ def contact_png():
 
 
 # ---------------------------------------------------- per-letter animation
-def letter_png(ch, fkey, styles, size, color, spacing, shadow, glow):
+def letter_png(ch, fkey, styles, size, color, spacing, shadow, glow,
+               gold_grad=False):
     if ch == " ":
         return None, 0.0
-    out = _cache_path("let", ch, fkey, styles, size, color, shadow, glow)
+    out = _cache_path("let", ch, fkey, styles, size, color, shadow, glow,
+                      gold_grad)
     if os.path.exists(out):
         im = Image.open(out)
         f = mkfont(fkey, size, styles if isinstance(styles, (list, tuple))
@@ -225,25 +268,28 @@ def letter_png(ch, fkey, styles, size, color, spacing, shadow, glow):
                    (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.text((pad, pad), ch, font=f, fill=color)
+    if gold_grad:
+        im = gold_gradient(im)
+    # glyph-only alpha: the shadow must hug the glyph, not the glow haze —
+    # otherwise neighbouring letters stack haze-shaped black shadows into a
+    # solid bar behind the whole line
+    glyph_a = im.getchannel("A")
+    base = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    if shadow:
+        dx, dy, scol, salpha = shadow
+        a = glyph_a.point(lambda v: int(v * salpha / 255))
+        st = Image.new("RGBA", im.size, scol + (255,))
+        st.putalpha(a)
+        base.alpha_composite(st, (dx, dy))
     if glow:
         gcol, gradius, galpha = glow
-        g = im.getchannel("A").filter(ImageFilter.GaussianBlur(gradius))
+        g = glyph_a.filter(ImageFilter.GaussianBlur(gradius))
         g = g.point(lambda v: int(v * galpha / 255))
         tint = Image.new("RGBA", im.size, gcol + (255,))
         tint.putalpha(g)
-        base = Image.new("RGBA", im.size, (0, 0, 0, 0))
         base.alpha_composite(tint)
-        base.alpha_composite(im)
-        im = base
-    if shadow:
-        dx, dy, scol, salpha = shadow
-        a = im.getchannel("A").point(lambda v: int(v * salpha / 255))
-        st = Image.new("RGBA", im.size, scol + (255,))
-        st.putalpha(a)
-        sh = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        sh.alpha_composite(st, (dx, dy))
-        sh.alpha_composite(im)
-        im = sh
+    base.alpha_composite(im)
+    im = base
     im.save(out)
     return out, adv
 
@@ -251,7 +297,8 @@ def letter_png(ch, fkey, styles, size, color, spacing, shadow, glow):
 def letter_line(text, fkey, styles, size, color, spacing=0, shadow=None,
                 glow=None, y=0, t0=0.0, step=0.05, rise=30, rise_dur=0.55,
                 scene_dur=7.0, fin=0.4, fout=None, pulse=None,
-                scale_fn=None, entrance="float", cx=W // 2):
+                scale_fn=None, entrance="float", cx=W // 2,
+                gold_grad=False):
     """One anim clip per visible letter, staggered t0 + i*step.
     Returns (clips, line_width)."""
     f = mkfont(fkey, size, styles if isinstance(styles, (list, tuple))
@@ -266,7 +313,7 @@ def letter_line(text, fkey, styles, size, color, spacing=0, shadow=None,
         if ch == " ":
             continue
         png, adv = letter_png(ch, fkey, styles, size, color, spacing,
-                              shadow, glow)
+                              shadow, glow, gold_grad)
         w = Image.open(png).width
         # png has pad on both sides; glyph left edge sits at x0 + pad
         lx = int(x0 + 22 - w / 2 + adv / 2 - adv / 2)  # center on glyph
@@ -316,7 +363,10 @@ def anim_text(path, scene_dur, t_in, y, entrance="fade", fin=0.6, fout=None,
     if entrance == "wipe":
         m0 = reveal_mask(w, h, wipe, dur)
     else:
-        m0 = full_mask(w, h).with_duration(dur)
+        # mask with the PNG's own alpha — a full-rectangle mask paints each
+        # letter's whole canvas (black box + opaque glow tiles)
+        m0 = ImageClip(np.array(im.getchannel("A"), dtype=np.float32) / 255.0,
+                       is_mask=True).with_duration(dur)
     fx = []
     if entrance in ("fade", "float", "spread"):
         fx.append(FadeIn(fin))
@@ -371,7 +421,15 @@ def solid_still(name):
     path = os.path.join(STILLS, f"{TAG}_{name}.png")
     if os.path.exists(path):
         return path
-    im = Image.new("RGBA", (W, H), WARM + (255,))
+    # rich radial warm gradient (not flat) + contact line
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    d = np.sqrt(((xx - W / 2) / (W * 0.78)) ** 2
+                + ((yy - H * 0.40) / (H * 0.60)) ** 2)
+    d = np.clip(d, 0, 1)[..., None]
+    inner = np.array([66, 43, 26], np.float32)
+    outer = np.array([15, 10, 6], np.float32)
+    arr = (inner * (1 - d) + outer * d).astype(np.uint8)
+    im = Image.fromarray(arr).convert("RGBA")
     im.alpha_composite(Image.open(contact_png()))
     im.convert("RGB").save(path)
     return path
@@ -398,28 +456,47 @@ def book_bg(idx, cover_path):
     im = Image.open(cover_path).convert("RGB")
     im = ImageOps.fit(im, (W, H), Image.LANCZOS)
     im = im.filter(ImageFilter.GaussianBlur(46))
-    im = ImageEnhance.Brightness(im).enhance(0.40)
-    im = im.convert("RGBA")
+    im = ImageEnhance.Brightness(im).enhance(0.42)
+    arr = np.asarray(im).astype(np.float32)
+    # baked vignette so the cover pops
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    d = np.sqrt(((xx - W / 2) / (W * 0.72)) ** 2
+                + ((yy - H * 0.45) / (H * 0.62)) ** 2)
+    vig = np.clip(1.0 - 0.42 * np.clip(d - 0.45, 0, 1) / 0.9, 0.55, 1.0)
+    arr *= vig[..., None]
+    im = Image.fromarray(arr.astype(np.uint8)).convert("RGBA")
     im.alpha_composite(Image.open(contact_png()))
     im.convert("RGB").save(path)
     return path
 
 
 def cover_png(idx, cover_path):
-    """Raw cover (no enhancement) + baked drop shadow below."""
+    """Raw cover (no enhancement) + warm halo, gold hairline frame, shadow."""
     path = os.path.join(TEXTS, f"{TAG}_cover{idx:02d}.png")
     if os.path.exists(path):
         return path
     cov = Image.open(cover_path).convert("RGBA")
     cov = ImageOps.contain(cov, (int(W * 0.85), 1300), Image.LANCZOS)
-    pad, drop = 46, 30
-    canvas = Image.new("RGBA", (cov.width + 2 * pad, cov.height + pad + 70),
-                       (0, 0, 0, 0))
+    pad, drop = 64, 30
+    cw, ch = cov.width, cov.height
+    canvas = Image.new("RGBA", (cw + 2 * pad, ch + pad + 70), (0, 0, 0, 0))
+    # warm halo behind the cover
+    halo = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hd.ellipse([pad - 54, pad - 54, pad + cw + 54, pad + ch + 54],
+               fill=(255, 202, 120, 96))
+    halo = halo.filter(ImageFilter.GaussianBlur(46))
+    canvas.alpha_composite(halo)
+    # soft drop shadow
     alpha = cov.getchannel("A").filter(ImageFilter.GaussianBlur(24))
-    sil = Image.new("RGBA", cov.size, (0, 0, 0, 130))
+    sil = Image.new("RGBA", cov.size, (0, 0, 0, 140))
     sil.putalpha(alpha)
-    canvas.alpha_composite(sil, (pad + 4, pad + drop + 8))
+    canvas.alpha_composite(sil, (pad + 5, pad + drop + 10))
     canvas.alpha_composite(cov, (pad, pad))
+    # gold hairline frame
+    ImageDraw.Draw(canvas).rectangle(
+        [pad - 5, pad - 5, pad + cw + 4, pad + ch + 4],
+        outline=(240, 196, 96, 235), width=3)
     canvas.save(path)
     return path
 
@@ -436,24 +513,27 @@ def render_open(still):
     y_title, y_sub, y_tag = 760, 950, 1075
 
     title_clips, tw = letter_line(
-        "NENO PUBLISHERS", "playfair", ("Bold",), 78, WHITE + (255,),
-        spacing=16, shadow=SHADOW_W, y=y_title, t0=0.5, step=0.06,
+        "NENO PUBLISHERS", "playfair", ("Bold",), 84, WHITE + (255,),
+        spacing=16, shadow=SHADOW_W, glow=(GOLD, 9, 120), gold_grad=True,
+        y=y_title, t0=0.5, step=0.06,
         rise=34, rise_dur=0.6, scene_dur=D_OPEN, fin=0.45,
         pulse=(3.1, 1.3))
     sub_clips, sw = letter_line(
         "Our Complete Book Collection", "playfair_i", ("Italic",), 46,
-        GOLD + (255,), spacing=2, glow=GLOW_G, shadow=(0, 3, (0, 0, 0), 140),
+        WHITE + (250,), spacing=2, glow=(GOLD, 7, 80),
+        shadow=(0, 3, (0, 0, 0), 160),
         y=y_sub, t0=2.3, step=0.045, rise=22, rise_dur=0.5,
         scene_dur=D_OPEN, fin=0.4)
     tag_clips, gw = letter_line(
         "DISCOVER. READ. GROW.", "montserrat", ("SemiBold", "Bold"), 26,
-        WHITE + (240,), spacing=12, shadow=(0, 2, (0, 0, 0), 150),
+        (246, 218, 150, 255), spacing=12, shadow=(0, 2, (0, 0, 0), 170),
         y=y_tag, t0=4.2, step=0.025, rise=0, scene_dur=D_OPEN, fin=0.5,
         entrance="spread", scale_fn=lambda t: 1 + 0.05 * min(1.0, t / 3.0))
 
     base = ImageClip(np.array(Image.open(still))).with_duration(D_OPEN)
-    comp = CompositeVideoClip([base] + title_clips + sub_clips + tag_clips,
-                              size=(W, H)).with_duration(D_OPEN)
+    comp = CompositeVideoClip(
+        [base, particle_clip(D_OPEN, seed=11)] + title_clips + sub_clips
+        + tag_clips, size=(W, H)).with_duration(D_OPEN)
     encode(comp, dest)
     comp.close()
     log(f"  scene opening -> {os.path.basename(dest)} "
@@ -465,12 +545,21 @@ def render_book(idx, bg_path, cover_path, n_books, title, author):
     dest = os.path.join(SCENES, f"{TAG}_book{idx:02d}_{int(D_BOOK*FPS)}f.mp4")
     if os.path.exists(dest):
         return dest
-    base = ImageClip(np.array(Image.open(bg_path))).with_duration(D_BOOK)
+    # living background: very slow zoom, centred
+    def bg_sc(t):
+        return 1 + 0.055 * min(1.0, t / D_BOOK)
+
+    base = (ImageClip(np.array(Image.open(bg_path)))
+            .with_duration(D_BOOK).resized(bg_sc)
+            .with_position(lambda t: (int(-W * (bg_sc(t) - 1) / 2),
+                                      int(-H * (bg_sc(t) - 1) / 2))))
+    particles = particle_clip(D_BOOK, seed=idx * 13 + 5)
+
     im = Image.open(cover_path)
     w, h = im.size
     land_x, land_y = (W - w) // 2, int(LAND_CY - h / 2)
-    ENTR = 1.4                       # graceful entrance
-    FLOAT = 16                       # px drift up over the slide
+    ENTR = 1.4
+    FLOAT = 16
 
     def breathe(t):
         if t <= ENTR:
@@ -507,39 +596,58 @@ def render_book(idx, bg_path, cover_path, n_books, title, author):
         cover = (img_clip(cover_path).with_duration(D_BOOK)
                  .resized(breathe).with_position(pos))
 
-    # ---- animated captions: title letters stagger in, then author ----
+    # ---- caption block: dark band + big title + bright gold author ----
     tf = None
-    for size in (40, 36, 32):
+    for size in (48, 44, 40):
         tf = mkfont("playfair", size, ("Bold",))
-        if len(_wrap(title, tf, 960)) <= 2:
+        if len(_wrap(title, tf, 930)) <= 2:
             break
-    lines = _wrap(title, tf, 960)
+    lines = _wrap(title, tf, 930)
     tsize = size
+    af = mkfont("playfair_i", 32, ("Italic",))
+    widths = [tf.getlength(l) for l in lines]
+    aw = af.getlength(f"\u2014 {author}") if author else 0.0
+    bw = min(1016, int(max(widths + [aw]) + 100))
+    last_y = (AUTHOR_Y + 46) if author else (
+        TITLE_Y1 + (len(lines) - 1) * 74 + 60)
+    band_h = last_y + 18 - 1526
+    band_path = _cache_path("band", title, author, tsize, bw, band_h)
+    if not os.path.exists(band_path):
+        band = Image.new("RGBA", (bw, band_h), (0, 0, 0, 0))
+        bd = ImageDraw.Draw(band)
+        bd.rounded_rectangle([0, 0, bw - 1, band_h - 1], radius=22,
+                             fill=(8, 6, 5, 145),
+                             outline=(240, 196, 96, 160), width=2)
+        band.save(band_path)
+    band_layer = anim_text(band_path, D_BOOK, 0.5, 1526,
+                           entrance="fade", fin=0.5)
+
     caption = []
     n_vis = 0
     t0 = 0.8
     for li, line in enumerate(lines):
         clips, _ = letter_line(
-            line, "playfair", ("Bold",), tsize, WHITE + (255,), spacing=1,
-            shadow=SHADOW_W, y=TITLE_Y1 + li * 74, t0=t0 + n_vis * 0.03,
+            line, "playfair", ("Bold",), tsize, WHITE + (255,), spacing=3,
+            shadow=(0, 3, (0, 0, 0), 160), glow=(GOLD, 7, 70),
+            y=TITLE_Y1 + li * 74, t0=t0 + n_vis * 0.03,
             step=0.03, rise=24, rise_dur=0.5, scene_dur=D_BOOK, fin=0.4)
         caption += clips
         n_vis += len(clips)
     if author:
         clips, _ = letter_line(
-            f"\u2014 {author}", "playfair_i", ("Italic",), 28,
-            GOLD + (255,), spacing=1, glow=GLOW_G,
-            shadow=(0, 2, (0, 0, 0), 140), y=AUTHOR_Y,
+            f"\u2014 {author}", "playfair_i", ("Italic",), 32,
+            (255, 209, 112, 255), spacing=2, glow=(GOLD, 7, 100),
+            shadow=(0, 2, (0, 0, 0), 170), y=AUTHOR_Y,
             t0=t0 + n_vis * 0.03 + 0.35, step=0.028, rise=18,
             rise_dur=0.45, scene_dur=D_BOOK, fin=0.4)
         caption += clips
 
-    comp = CompositeVideoClip([base, cover] + caption, size=(W, H)) \
-        .with_duration(D_BOOK)
+    comp = CompositeVideoClip([base, particles, cover, band_layer] + caption,
+                              size=(W, H)).with_duration(D_BOOK)
     encode(comp, dest)
     comp.close()
     log(f"  scene book {idx}/{n_books} -> {os.path.basename(dest)} "
-        f"({len(caption)} caption letters)")
+        f"({len(caption)} caption letters, band {bw}x{band_h})")
     return dest
 
 
@@ -550,16 +658,18 @@ def render_break(still):
     zoom = lambda t: 1 + 0.045 * min(1.0, t / D_BREAK)   # slow zoom in
     l1, w1 = letter_line(
         "More great reads from", "playfair", ("Bold",), 56, WHITE + (255,),
-        spacing=2, shadow=SHADOW_W, y=870, t0=0.35, step=0.04, rise=26,
-        scene_dur=D_BREAK, fin=0.4, fout=0.7, scale_fn=zoom)
-    l2, w2 = letter_line(
-        "Neno Publishers", "playfair", ("Bold",), 56, GOLD + (255,),
-        spacing=2, glow=GLOW_G, shadow=(0, 3, (0, 0, 0), 140), y=975,
-        t0=0.9, step=0.04, rise=26, scene_dur=D_BREAK, fin=0.4, fout=0.7,
+        spacing=2, shadow=SHADOW_W, glow=(GOLD, 8, 80), y=870, t0=0.35,
+        step=0.04, rise=26, scene_dur=D_BREAK, fin=0.4, fout=0.7,
         scale_fn=zoom)
+    l2, w2 = letter_line(
+        "Neno Publishers", "playfair", ("Bold",), 60, WHITE + (255,),
+        spacing=2, glow=(GOLD, 9, 110), shadow=(0, 3, (0, 0, 0), 150),
+        gold_grad=True, y=975, t0=0.9, step=0.04, rise=26,
+        scene_dur=D_BREAK, fin=0.4, fout=0.7, scale_fn=zoom)
     base = ImageClip(np.array(Image.open(still))).with_duration(D_BREAK)
-    comp = CompositeVideoClip([base] + l1 + l2, size=(W, H)) \
-        .with_duration(D_BREAK)
+    comp = CompositeVideoClip(
+        [base, particle_clip(D_BREAK, seed=23)] + l1 + l2,
+        size=(W, H)).with_duration(D_BREAK)
     encode(comp, dest)
     comp.close()
     log("  scene break ->", os.path.basename(dest))
@@ -580,12 +690,12 @@ def render_close(still):
         scene_dur=D_CLOSE, fin=0.45)
     t1_clips = t1a + t1b
     t2_clips, w2 = letter_line(
-        "NENO PUBLISHERS", "playfair", ("Bold",), 56, GOLD + (255,),
-        spacing=14, glow=GLOW_G, shadow=(0, 3, (0, 0, 0), 140),
-        y=905, t0=3.0, step=0.05, rise=26, scene_dur=D_CLOSE, fin=0.45,
-        pulse=(4.9, 1.3))
+        "NENO PUBLISHERS", "playfair", ("Bold",), 62, WHITE + (255,),
+        spacing=14, glow=(GOLD, 9, 120), shadow=(0, 3, (0, 0, 0), 150),
+        gold_grad=True, y=905, t0=3.0, step=0.05, rise=26,
+        scene_dur=D_CLOSE, fin=0.45, pulse=(4.9, 1.3))
     t3 = text_png("Building a Reading Culture", "playfair_i", ("Italic",),
-                  34, WHITE + (245,), spacing=1, glow=(GOLD, 14, 90),
+                  34, WHITE + (245,), spacing=1, glow=(GOLD, 7, 80),
                   out=None)
     im3 = Image.open(t3)
 
@@ -606,7 +716,8 @@ def render_close(still):
              .with_mask(full_mask(W, H).with_duration(1.6)
                         .with_effects([FadeIn(1.6)]))
              .with_start(D_CLOSE - 1.6).with_duration(1.6))
-    comp = CompositeVideoClip([base, glow] + t1_clips + t2_clips
+    comp = CompositeVideoClip([base, glow, particle_clip(D_CLOSE, seed=31)]
+                              + t1_clips + t2_clips
                               + [t3_layer, black],
                               size=(W, H)).with_duration(D_CLOSE)
     encode(comp, dest)
