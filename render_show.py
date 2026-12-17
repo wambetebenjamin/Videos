@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Neno Publishers product show (r7).
+"""Neno Publishers product show (r8).
 
 Replicates the five Drive reference templates:
   ref1 -> filmstrip showcase: left thumb column + white outline on the
@@ -12,6 +12,10 @@ Replicates the five Drive reference templates:
   ref4 -> dark rapid-cut montage: hard cuts between beats, triple-flash
           recall ending
   ref5 -> warm bookstore outro: serif brand line over a cozy store aisle
+
+r8: photographic backgrounds (no solid colors), larger type (footer
+biggest), livelier pacing/music (Kevin MacLeod "The Hustle" CC-BY),
+ref2-style mid announcement between books and scroll.
 
 Standing rules: no cards, no gold, no dashes, no rules / diamond shapes /
 decorative lines, contact baked into every frame, books raw (contain-fit +
@@ -33,18 +37,19 @@ from moviepy.video.fx import FadeIn, FadeOut
 
 # ------------------------------------------------------------------ config
 W, H, FPS = 1080, 1920, 25
-D_INTRO, D_BOOK, D_SCROLL, D_MONT, D_OUTRO = 16.0, 14.0, 30.0, 24.0, 24.0
+D_INTRO, D_BOOK, D_MID, D_SCROLL, D_MONT, D_OUTRO = 14.0, 12.0, 14.0, 24.0, 22.0, 20.0
+PAGE_W, PAGE_H = 680, 520
 XFADE = 0.8
 
 BOOKS_DIR = "assets/books"
-MUSIC = "assets/music/bg.mp3"
+MUSIC = "assets/music/hustle.mp3"
 BOOKSTORE = "assets/bg_bookstore.png"
 OUT = "output/neno_publishers_portfolio.mp4"
 WORK = os.path.join("output", "_work")
 SCENES = os.path.join(WORK, "scenes")
 STILLS = os.path.join(WORK, "stills")
 TEXTS = os.path.join(WORK, "texts")
-TAG = "r7"
+TAG = "r8"
 
 CONTACT = "Contact us at 0748 227 571  \u00b7  www.nenopublishers.co.ke"
 WHITE = (255, 255, 255)
@@ -54,13 +59,13 @@ SUB_LIGHT = (100, 94, 88)
 
 THEMES = [
     dict(name="orange", top=(243, 181, 101), bot=(212, 138, 52),
-         dark=True, slab=None),
+         dark=True, slab=None, bg="assets/bg/orange.jpg"),
     dict(name="navy", top=(46, 66, 116), bot=(24, 38, 78),
-         dark=True, slab=None),
+         dark=True, slab=None, bg="assets/bg/navy.jpg"),
     dict(name="whitegreen", top=(243, 241, 235), bot=(223, 221, 213),
-         dark=False, slab=(36, 95, 62)),
+         dark=False, slab=(36, 95, 62), bg="assets/bg/white.jpg"),
     dict(name="light", top=(235, 234, 238), bot=(213, 211, 215),
-         dark=False, slab=None),
+         dark=False, slab=None, bg="assets/bg/light.jpg"),
 ]
 
 FONTS = {
@@ -200,7 +205,8 @@ def text_png(text, fkey, size, color, styles=("Regular",), max_w=None,
     d = ImageDraw.Draw(im)
     for i, ln in enumerate(lines):
         x = pad + (max(widths) - widths[i]) // 2 if align == "center" else pad
-        draw_line(d, ln, x, pad, color + (255,) if len(color) == 3 else color)
+        draw_line(d, ln, x, pad + i * lh,
+                  color + (255,) if len(color) == 3 else color)
     im.save(path)
     return path, im.width, im.height
 
@@ -233,16 +239,22 @@ def chrome_png(light_bg, top=True):
     color = INK if light_bg else WHITE
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     if top:
-        wp, _, wh = text_png("NENO PUBLISHERS", "poppins", 30, color,
-                             styles=("SemiBold",), spacing=11,
+        wp, _, wh = text_png("NENO PUBLISHERS", "poppins", 38, color,
+                             styles=("SemiBold",), spacing=14,
                              shadow=None if light_bg else (0, 2, (0, 0, 0),
                                                            95))
         wimg = Image.open(wp)
         im.alpha_composite(wimg, ((W - wimg.width) // 2, 52))
-    cp, _, chh = text_png(CONTACT, "poppins_m", 30, color,
-                          shadow=None if light_bg else (0, 2, (0, 0, 0), 110))
+    csize = 46
+    while csize > 24:
+        cp, cwid, chh = text_png(CONTACT, "poppins_m", csize, color,
+                                 shadow=None if light_bg else
+                                 (0, 2, (0, 0, 0), 110))
+        if cwid <= 1030:
+            break
+        csize -= 2
     cimg = Image.open(cp)
-    im.alpha_composite(cimg, ((W - cimg.width) // 2, H - 96 - chh // 2))
+    im.alpha_composite(cimg, ((W - cimg.width) // 2, H - 104 - chh // 2))
     im.save(path)
     return path
 
@@ -254,32 +266,8 @@ def studio_bg(theme):
                       theme["slab"])
     if os.path.exists(out):
         return out
-    top, bot = theme["top"], theme["bot"]
-    im = Image.new("RGB", (W, H))
-    d = ImageDraw.Draw(im)
-    for y in range(H):
-        u = y / (H - 1)
-        u = u ** 1.15
-        d.line([(0, y), (W, y)],
-               fill=tuple(int(top[i] + (bot[i] - top[i]) * u)
-                          for i in range(3)))
-    # soft key light (radial lift, no drawn shapes)
-    light = Image.new("L", (W, H), 0)
-    dl = ImageDraw.Draw(light)
-    dl.ellipse([140, 120, 940, 1150], fill=70 if theme["dark"] else 40)
-    light = light.filter(ImageFilter.GaussianBlur(160))
-    lift = Image.new("RGB", (W, H), (255, 250, 242) if theme["dark"]
-                     else (255, 255, 255))
-    im = Image.composite(lift, im, light.point(lambda v: int(v * 0.55)))
-    # gentle corner vignette
-    vig = Image.new("L", (W, H), 0)
-    dv = ImageDraw.Draw(vig)
-    dv.rectangle([0, 0, W, H], fill=46)
-    dv.ellipse([-260, -360, W + 260, H + 360], fill=0)
-    vig = vig.filter(ImageFilter.GaussianBlur(180))
-    dark = Image.new("RGB", (W, H), (12, 10, 8) if theme["dark"]
-                     else (70, 66, 62))
-    im = Image.composite(dark, im, vig)
+    # photographic backdrop (r8): never a solid/gradient fill
+    im = Image.open(theme["bg"]).convert("RGB").resize((W, H), Image.LANCZOS)
     if theme["slab"]:
         # thick rounded shelf slab behind the hero (ref1 green beam)
         ds = ImageDraw.Draw(im)
@@ -391,31 +379,30 @@ def page_png(entry):
     out = _still_path("page", os.path.basename(cov), title[:40])
     if os.path.exists(out):
         return out
-    pw, ph = 620, 440
+    pw, ph = PAGE_W, PAGE_H
     im = Image.new("RGBA", (pw, ph), (252, 251, 249, 255))
     d = ImageDraw.Draw(im)
-    cc = contain(cov, 274, 392)
-    im.paste(cc, (24, 24))
-    x0 = 24 + 274 + 26
+    cc = contain(cov, 320, 444)
+    im.paste(cc, (24, (ph - cc.height) // 2))
+    x0 = 24 + 320 + 26
     wt = pw - x0 - 24
-    ft = mkfont("poppins_b", 27)
+    ft = mkfont("poppins_b", 32)
     lines = _wrap(title, ft, wt)[:3]
-    d.text((x0, 30), "NENO PUBLISHERS", font=mkfont("poppins", 15),
+    d.text((x0, 34), "NENO PUBLISHERS", font=mkfont("poppins", 18),
            fill=(36, 95, 62, 255))
-    # small letterspaced tag
-    y = 62
+    y = 76
     for ln in lines:
         d.text((x0, y), ln, font=ft, fill=(43, 37, 31, 255))
-        y += 36
+        y += 44
     if author:
-        d.text((x0, y + 8), author[:44], font=mkfont("poppins_m", 19),
+        d.text((x0, y + 8), author[:44], font=mkfont("poppins_m", 23),
                fill=(100, 94, 88, 255))
-        y += 34
-    df = mkfont("poppins_r", 17)
+        y += 42
+    df = mkfont("poppins_r", 19)
     dlines = _wrap(desc[:120] + ("..." if len(desc) > 120 else ""), df, wt)[:5]
     for ln in dlines:
-        d.text((x0, y + 14), ln, font=df, fill=(128, 123, 117, 255))
-        y += 24
+        d.text((x0, y + 16), ln, font=df, fill=(128, 123, 117, 255))
+        y += 27
     im.save(out)
     return out
 
@@ -426,7 +413,7 @@ def scroll_strip_png(entries):
     pages = [Image.open(page_png(e)) for e in entries]
     total_h = sum(p.height for p in pages) + gap * (len(pages) - 1)
     if not os.path.exists(out):
-        im = Image.new("RGBA", (620, total_h), (0, 0, 0, 0))
+        im = Image.new("RGBA", (pages[0].width, total_h), (0, 0, 0, 0))
         y = 0
         for p in pages:
             im.paste(p, (0, y))
@@ -439,10 +426,8 @@ def dark_stage():
     out = _still_path("darkstage")
     if os.path.exists(out):
         return out
-    im = Image.new("RGB", (W, H), (14, 14, 16))
-    d = ImageDraw.Draw(im, "RGBA")
-    d.ellipse([140, 300, 940, 1620], fill=(34, 34, 40, 90))
-    im = im.filter(ImageFilter.GaussianBlur(120))
+    im = Image.open("assets/bg/dark.jpg").convert("RGB").resize(
+        (W, H), Image.LANCZOS)
     im.save(out)
     return out
 
@@ -518,7 +503,7 @@ def anim(path, dur, t_in, y=None, x=None, fin=0.5, rise=0, rise_dur=0.6,
 def encode(clip, dest):
     clip.write_videofile(
         dest, fps=FPS, codec="libx264", preset="veryfast", audio=False,
-        logger=None, ffmpeg_params=["-crf", "16", "-pix_fmt", "yuv420p"],
+        logger=None, ffmpeg_params=["-crf", "15", "-pix_fmt", "yuv420p"],
     )
 
 
@@ -541,25 +526,31 @@ def render_intro(pile):
     bg = (ImageClip(np.array(Image.open(pile).convert("RGB")))
           .with_duration(D_INTRO).resized(sc).with_position(pos))
     layers = [bg]
-    hp, hw, hh = text_png("NENO PUBLISHERS", "poppins_xb", 88, WHITE,
-                          max_w=960, spacing=2,
+    hs = 96
+    while hs > 60:
+        hf = mkfont("poppins_xb", hs)
+        if len(_wrap("NENO PUBLISHERS", hf, 1030)) == 1:
+            break
+        hs -= 4
+    hp, hw, hh = text_png("NENO PUBLISHERS", "poppins_xb", hs, WHITE,
+                          max_w=1030, spacing=2,
                           shadow=(0, 4, (0, 0, 0), 130))
-    layers.append(anim(hp, D_INTRO, 0.8, y=700, fin=0.5, rise=30,
-                       scale_fn=lambda t: 0.94 + 0.06 * ease_out_back(
-                           min(1.0, max(0.0, t / 0.6)))))
+    layers.append(anim(hp, D_INTRO, 0.5, y=690, fin=0.45, rise=34,
+                       scale_fn=lambda t: 0.93 + 0.07 * ease_out_back(
+                           min(1.0, max(0.0, t / 0.5)))))
     sp, sw, sh_ = text_png("Better books for the life you're building.",
-                           "poppins_m", 40, (245, 243, 240), max_w=860,
+                           "poppins_m", 48, (245, 243, 240), max_w=1010,
                            shadow=(0, 2, (0, 0, 0), 120))
-    layers.append(anim(sp, D_INTRO, 1.9, y=860, fin=0.5, rise=22))
-    p1, w1, h1 = pill_png("TWENTY BOOKS", (232, 144, 58), WHITE)
-    p2, w2, h2 = pill_png("ONE COLLECTION", (225, 219, 84), INK)
-    gap = 26
+    layers.append(anim(sp, D_INTRO, 1.3, y=866, fin=0.45, rise=26))
+    p1, w1, h1 = pill_png("TWENTY BOOKS", (232, 144, 58), WHITE, size=44)
+    p2, w2, h2 = pill_png("ONE COLLECTION", (225, 219, 84), INK, size=44)
+    gap = 32
     total = w1 + w2 + gap
     x1 = (W - total) // 2
-    layers.append(anim(p1, D_INTRO, 2.6, x=x1, y=985, fin=0.35,
+    layers.append(anim(p1, D_INTRO, 1.9, x=x1, y=995, fin=0.3,
                        scale_fn=lambda t: 0.85 + 0.15 * ease_out_back(
                            min(1.0, max(0.0, t / 0.45)))))
-    layers.append(anim(p2, D_INTRO, 3.0, x=x1 + w1 + gap, y=985, fin=0.35,
+    layers.append(anim(p2, D_INTRO, 2.25, x=x1 + w1 + gap, y=995, fin=0.3,
                        scale_fn=lambda t: 0.85 + 0.15 * ease_out_back(
                            min(1.0, max(0.0, t / 0.45)))))
     layers.append(img_clip(chrome_png(False, top=False)))
@@ -583,41 +574,72 @@ def render_book(i, entry, group_covers, theme):
     strip = img_clip(filmstrip_png(group_covers, i % 5))
 
     def strip_pos(t):
-        return (0, int(-14 * (t / D_BOOK)))
+        return (0, int(-30 * (t / D_BOOK)))
     strip = strip.with_start(0).with_duration(D_BOOK).with_position(strip_pos)
     layers.append(strip)
 
-    layers.append(anim(hero_png(cov), D_BOOK, 0.35, fin=0.5, rise=26,
-                       scale_fn=lambda t: 0.93 + 0.07 * ease_out_back(
-                           min(1.0, max(0.0, t / 0.6)))))
+    layers.append(anim(hero_png(cov), D_BOOK, 0.3, fin=0.45, rise=30,
+                       scale_fn=lambda t: 0.92 + 0.08 * ease_out_back(
+                           min(1.0, max(0.0, t / 0.45)))))
 
     dark = theme["dark"]
     tcol = WHITE if dark else INK
     acol = SUB_DARK if dark else SUB_LIGHT
     tshadow = (0, 3, (0, 0, 0), 125) if dark else None
-    size = 46
-    for s in (46, 42, 38):
+    size = 54
+    for s in (54, 50, 46):
         f = mkfont("poppins_xb", s)
-        lines = _wrap(title, f, 800)
-        if len(lines) <= 3 and all(f.getlength(l) <= 800 for l in lines):
+        lines = _wrap(title, f, 810)
+        if len(lines) <= 3 and all(f.getlength(l) <= 810 for l in lines):
             size = s
             break
-    tp, tw, th_ = text_png(title, "poppins_xb", size, tcol, max_w=800,
+    tp, tw, th_ = text_png(title, "poppins_xb", size, tcol, max_w=810,
                            shadow=tshadow)
-    ty = 1372
-    layers.append(anim(tp, D_BOOK, 0.9, x=650 - tw // 2, y=ty, fin=0.5,
-                       rise=24))
+    ty = 1330
+    layers.append(anim(tp, D_BOOK, 0.7, x=650 - tw // 2, y=ty, fin=0.45,
+                       rise=28))
     if author:
-        ap, aw, ah = text_png(author, "poppins_m", 30, acol, max_w=800,
+        ap, aw, ah = text_png(author, "poppins_m", 38, acol, max_w=810,
                               shadow=(0, 2, (0, 0, 0), 110) if dark else None)
-        ay = ty + th_ + 18
-        layers.append(anim(ap, D_BOOK, 1.4, x=650 - aw // 2, y=ay, fin=0.5,
-                           rise=18))
+        ay = ty + th_ + 16
+        layers.append(anim(ap, D_BOOK, 1.05, x=650 - aw // 2, y=ay, fin=0.45,
+                           rise=20))
     layers.append(img_clip(chrome_png(not dark)))
     comp = CompositeVideoClip(layers, size=(W, H)).with_duration(D_BOOK)
     encode(comp, dest)
     comp.close()
     log(f"  scene book {i+1:02d} -> {os.path.basename(dest)}")
+    return dest
+
+
+def render_mid():
+    """ref2-style announcement beat between books and scroll."""
+    dest = os.path.join(SCENES, f"{TAG}_mid_{int(D_MID*FPS)}f.mp4")
+    if os.path.exists(dest):
+        return dest
+    sc, pos = zoom_of(D_MID, 0.045)
+    bg = (ImageClip(np.array(Image.open("assets/bg/dark.jpg").convert("RGB")))
+          .with_duration(D_MID).resized(sc).with_position(pos))
+    layers = [bg]
+    hp, hw, hh = text_png("THE COMPLETE COLLECTION", "poppins_xb", 88, WHITE,
+                          max_w=960, spacing=2,
+                          shadow=(0, 4, (0, 0, 0), 150))
+    layers.append(anim(hp, D_MID, 0.5, y=620, fin=0.45, rise=34,
+                       scale_fn=lambda t: 0.93 + 0.07 * ease_out_back(
+                           min(1.0, max(0.0, t / 0.5)))))
+    sp, sw, sh_ = text_png("Twenty titles. One collection.",
+                           "poppins_m", 48, (245, 243, 240), max_w=1010,
+                           shadow=(0, 2, (0, 0, 0), 130))
+    layers.append(anim(sp, D_MID, 1.2, y=980, fin=0.45, rise=26))
+    p1, w1, h1 = pill_png("NENO PUBLISHERS", (232, 144, 58), WHITE, size=44)
+    layers.append(anim(p1, D_MID, 1.7, x=(W - w1) // 2, y=1110, fin=0.3,
+                       scale_fn=lambda t: 0.85 + 0.15 * ease_out_back(
+                           min(1.0, max(0.0, t / 0.4)))))
+    layers.append(img_clip(chrome_png(False)))
+    comp = CompositeVideoClip(layers, size=(W, H)).with_duration(D_MID)
+    encode(comp, dest)
+    comp.close()
+    log(f"  scene mid -> {os.path.basename(dest)}")
     return dest
 
 
@@ -630,11 +652,11 @@ def render_scroll(entries):
     strip_path, total_h = scroll_strip_png(entries)
     strip = img_clip(strip_path)
     travel_from = 1900
-    travel_to = 600 - (total_h - 440)      # last page rests mid-screen
+    travel_to = 600 - (total_h - PAGE_H)   # last page rests mid-screen
     speed = (travel_from - travel_to) / D_SCROLL
 
     def spos(t):
-        return (230, int(travel_from - speed * t))
+        return ((W - PAGE_W) // 2, int(travel_from - speed * t))
     strip = strip.with_start(0).with_duration(D_SCROLL).with_position(spos)
     layers = [bg, strip, img_clip(chrome_png(False))]
     comp = CompositeVideoClip(layers, size=(W, H)).with_duration(D_SCROLL)
@@ -648,10 +670,10 @@ def render_montage(entries):
     dest = os.path.join(SCENES, f"{TAG}_mont_{int(D_MONT*FPS)}f.mp4")
     if os.path.exists(dest):
         return dest
-    bg = ImageClip(np.array(np.full((H, W, 3), (6, 6, 7), np.uint8))) \
+    bg = ImageClip(np.array(Image.open("assets/bg/mont.jpg").convert("RGB"))) \
         .with_duration(D_MONT)
     layers = [bg]
-    beat = 1.12
+    beat = 0.95
     t0 = 0.3
     for k, (cov, title, author) in enumerate(entries):
         t_k = t0 + k * beat
@@ -661,16 +683,16 @@ def render_montage(entries):
                            scale_fn=lambda t: 0.965 + 0.035 * ease_out(
                                min(1.0, max(0.0, t / 0.3))),
                            fout=0.03, t_out=t_end))
-        tp, tw, th_ = text_png(title, "poppins_xb", 42, WHITE, max_w=840,
+        tp, tw, th_ = text_png(title, "poppins_xb", 52, WHITE, max_w=860,
                                shadow=(0, 3, (0, 0, 0), 140))
-        layers.append(anim(tp, D_MONT, t_k + 0.1, y=1355, fin=0.14, rise=14,
+        layers.append(anim(tp, D_MONT, t_k + 0.08, y=1350, fin=0.12, rise=16,
                            t_out=t_end))
         if author:
-            ap, aw, ah = text_png(author, "poppins_m", 28, (212, 212, 212),
-                                  max_w=840,
+            ap, aw, ah = text_png(author, "poppins_m", 36, (212, 212, 212),
+                                  max_w=860,
                                   shadow=(0, 2, (0, 0, 0), 130))
-            layers.append(anim(ap, D_MONT, t_k + 0.22,
-                               y=1355 + th_ + 14, fin=0.14, rise=12,
+            layers.append(anim(ap, D_MONT, t_k + 0.2,
+                               y=1350 + th_ + 18, fin=0.12, rise=14,
                                t_out=t_end))
     # triple-flash recall (ref4 ending), hard cuts
     flash_t = t0 + len(entries) * beat
@@ -715,13 +737,13 @@ def render_outro():
     bg = (ImageClip(np.array(Image.open(outro_bg()).convert("RGB")))
           .with_duration(D_OUTRO).resized(sc).with_position(pos))
     layers = [bg]
-    sp, sw, sh_ = text_png("Neno Publishers", "playfair", 96, WHITE,
-                           max_w=920, shadow=(0, 4, (0, 0, 0), 160))
-    layers.append(anim(sp, D_OUTRO, 1.0, y=720, fin=0.7, rise=30))
-    tp, tw, th_ = text_png("Thank you for watching", "poppins_m", 38,
-                           (246, 243, 239), max_w=860,
+    sp, sw, sh_ = text_png("Neno Publishers", "playfair", 116, WHITE,
+                           max_w=1040, shadow=(0, 4, (0, 0, 0), 160))
+    layers.append(anim(sp, D_OUTRO, 0.7, y=660, fin=0.6, rise=34))
+    tp, tw, th_ = text_png("Thank you for watching", "poppins_m", 48,
+                           (246, 243, 239), max_w=1010,
                            shadow=(0, 2, (0, 0, 0), 150))
-    layers.append(anim(tp, D_OUTRO, 2.2, y=880, fin=0.6, rise=22))
+    layers.append(anim(tp, D_OUTRO, 1.5, y=900, fin=0.55, rise=26))
     layers.append(img_clip(chrome_png(False)))
     black = (ImageClip(np.array(Image.open(black_fade_png()).convert("RGB")))
              .with_duration(1.6).with_start(D_OUTRO - 1.6)
@@ -754,9 +776,11 @@ def ffmpeg_xfade(scene_files, transitions, dest):
         fc.append(f"{prev}[{k}:v]xfade=transition={name}:duration={tdur}:"
                   f"offset={acc - sub:.3f}{out}")
         prev = out
+    # join = delivery encode: photo textures need bits, but stay under
+    # the 100 MiB Drive cap -> crf19 (~2 Mbps, above r7's crf16 bitrate)
     run([FFMPEG, "-y", "-loglevel", "error", *inputs,
          "-filter_complex", ";".join(fc), "-map", "[vout]",
-         "-c:v", "libx264", "-preset", "veryfast", "-crf", "16",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
          "-pix_fmt", "yuv420p", dest])
     return total
 
@@ -842,13 +866,15 @@ def main():
 
     groups = [entries[i:i + 5] for i in range(0, 20, 5)]
     n_books = 1 if quick else 20
-    n_scenes = 1 + n_books + 2 + 1          # intro + books + scroll + mont + outro
+    n_scenes = 1 + n_books + 4              # intro + books + mid + scroll
+    #                                          + montage + outro
     transitions = [("fade", XFADE)] * (n_scenes - 1)
-    total = (D_INTRO + n_books * D_BOOK + D_SCROLL + D_MONT + D_OUTRO
+    total = (D_INTRO + n_books * D_BOOK + D_MID + D_SCROLL + D_MONT + D_OUTRO
              - XFADE * (n_scenes - 1))
     log(f"books={n_books} scenes={n_scenes} | intro {D_INTRO} book "
-        f"{D_BOOK} scroll {D_SCROLL} mont {D_MONT} outro {D_OUTRO} | "
-        f"total {total:.2f}s ({int(total//60)}:{total%60:04.1f})")
+        f"{D_BOOK} mid {D_MID} scroll {D_SCROLL} mont {D_MONT} "
+        f"outro {D_OUTRO} | total {total:.2f}s "
+        f"({int(total//60)}:{total%60:04.1f})")
 
     for d in (SCENES, STILLS, TEXTS):
         os.makedirs(d, exist_ok=True)
@@ -860,6 +886,7 @@ def main():
         grp = groups[i // 5]
         files.append(render_book(i, ent, [g[0] for g in grp],
                                  THEMES[i // 5]))
+    files.append(render_mid())
     files.append(render_scroll(entries))
     files.append(render_montage(entries))
     files.append(render_outro())
