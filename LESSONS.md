@@ -122,9 +122,17 @@ the standing rule**.
    `include_permissions_for_view` are `string | null` (NOT boolean) — pass
    `null`. Booleans like `include_rich_metadata` are real booleans.
 
-7. **Sharing**: `make_public(role="reader", allow_file_discovery=false)` =
-   anyone-with-link, not searchable. Delivery flow: upload to parent folder
-   `0AN4JMWGNKhBZUk9PVA` → `trash_file` the previous round's id → share link.
+7. **Sharing — STANDING RULE: every delivered file is "anyone with the link"
+   (reader), always.** Apply `make_public(role="reader",
+   allow_file_discovery=false)` right after every upload, then verify with
+   `list_permissions` (expect permission id `anyoneWithLink`). User instruction:
+   "put it to anyone with the link and always anyone with the link".
+   Delivery flow: upload to parent folder `0AN4JMWGNKhBZUk9PVA` →
+   `trash_file` the previous round's id → `make_public` → verify → share link.
+   If the user reports the link is restricted despite an API-confirmed
+   `anyoneWithLink`: re-apply `make_public`, re-verify, and ask them to test in
+   an incognito window — also check they did not open an OLD trashed file's
+   link (r5/r6/r7 files have similar names).
 
 ---
 
