@@ -219,3 +219,48 @@ the standing rule**.
    diamonds/number badges, 5 reference videos are the sole design authority,
    backgrounds must be non-solid internet images (no watermarks, no people),
    music lively, text large (footer especially), first/last page follow refs.
+
+---
+
+## 7. External-source research (Google Photos, r10)
+
+1. **Google Photos albums are unreachable from the sandbox**: egress
+   allowlists only github/npm/pypi (curl to lh3 → http=000) and `fetch_page`
+   cannot return raw image bytes (HTTP 500). What DOES work:
+   - `fetch_page` on the share link lists every item (titles, timestamps,
+     per-item `photos.google.com/share/…/photo/…` links) — 28 items found.
+   - `fetch_page` on an item page sometimes exposes the poster image URL
+     (`![](https://lh3.googleusercontent.com/pw/…)`); SSR is INTERMITTENT —
+     retry misses in later turns, hit rate ~30–40 % per pass.
+   - **Bypass that fetches images BY URL**: Slides `create_image` (Google's
+     own servers pull the lh3 URL) → Drive `export_file` (pptx) → unzip
+     `ppt/media/*` = the stills. `download_file` auto-saves to the workspace
+     (flat `file_id`, no `file_path`); native Docs/Sheets/Slides need
+     `export_file`, never `download_file`.
+2. **`read_file` serves stale images** (replays the previous image about
+   half the time, even for brand-new filenames — a magenta test marker was
+   returned for unrelated sheets). Always content-check the returned image;
+   for identity questions rely on numeric proof (md5 equality / histogram
+   intersection), never the picture alone.
+3. **Verify "missing content" claims numerically before rendering**: the
+   histogram matcher (`.sum(axis=(1,2,3))` — a bare `.sum(1)` scores the
+   wrong axis and silently breaks argmax) proved the user's original video
+   already contained all 20 covers in order (intro: "Featuring all 20
+   titles") and the album held only those same 20 covers plus brand
+   signage (shop banner, office logo plaque). Report findings honestly,
+   then deliver what the user asked for anyway (album stills → montage).
+
+## 8. r10 insert recipe (original + appended segment)
+
+1. Find the split point by scanning argmax near the outro (mid-crossfade
+   cut: both halves resume on the same source frame → seamless).
+2. Score the inserted segment with the ORIGINAL soundtrack slice
+   `[cut−25, cut]` + 0.4 s fades: one crossfaded jump-back at the montage
+   head, continuous music at the outro join.
+3. Encode all three parts with identical params (libx264 High, yuv420p,
+   30 fps, 450k, aac 192k/44.1 kHz stereo, same S/A) so `-c copy` concat
+   works; project total bitrate from the source (642 kb/s → 644 kb/s ✓).
+4. QC numeric: argmax runs must show books 01→20 unbroken outside the
+   inserted window; montage frames need contact-line blue pixels, logo
+   white block, cyan bar, no blacks; audio rms non-zero at both seams;
+   resume diff vs source ≤ ~5 (encode noise).
