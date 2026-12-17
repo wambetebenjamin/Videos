@@ -149,10 +149,20 @@ the standing rule**.
    r8 pick: **hustle** (rms 0.278, funk groove) looped with `acrossfade`.
 
 3. **`image_search` results include watermark-prone stock sites**
-   (shutterstock/adobe/istock/freepik/vecteezy/dreamstime/getty). Filter by
-   `source_url`: only **unsplash / pexels / pixabay** are safe.
+   (shutterstock/adobe/istock/freepik/vecteezy/dreamstime/getty/pngtree).
+   Filter by `source_url`: only **unsplash / pexels / pixabay** are safe.
    Full-res files (~3000 px) come from direct `unsplash.com/photos/...` links;
    search-page links save as ~500 px thumbnails (too small for 1080×1920).
+   **WATERMARK INCIDENT (r8b)**: an `unsplash.com/photos/...` URL can still be
+   an **Unsplash+ premium photo** — its thumbnail_url base64-decodes to
+   `plus.unsplash.com/premium_photo-...`, which serves WATERMARKED comps
+   (r8 shipped watermarked scroll/mid backgrounds; user caught it).
+   Rule BEFORE using any image_search result:
+   - base64-decode the `thumbnail_url` path after `/g:ce/` and check the host:
+     `images.unsplash.com/photo-…` = clean, `plus.unsplash.com/…` = STOP,
+     any stock host = STOP;
+   - require saved file ≥1500 px (500 px = thumbnail of a search page);
+   - `source_url` alone is NOT proof — check the actual CDN.
 
 4. **Backdrop prep recipe** (worked, reuse it): center-crop to 9:16 → LANCZOS
    resize 1080×1920 → mean-normalize toward the theme target (scale clipped
@@ -194,7 +204,16 @@ the standing rule**.
 6. **User timing**: they hate long waits ("i have to wait for another hour …
    its so tiring"). Batch parallel tool calls, reuse scene caches across quick
    → full, keep QC numeric and script-driven (seconds, not visual loops).
-7. **Standing product rules** (never re-ask): 1080×1920, ~5–7 min, all 20
+7. **Workspace restores wipe untracked files.** A session restore (seen r8→r8b)
+   reset git HEAD and deleted untracked/gitignored data: `output/_work`
+   (all scene caches + delivered mp4), old `image-search/` sources,
+   transient logs. Tracked files came back from git.
+   Rules: the **Drive upload is the source of truth for deliveries** (never
+   rely on the local mp4); after any restore, re-verify inputs
+   (`ls assets/…`, fonts, music, bgs, 20 covers) and reinstall python deps
+   (`pip3 install --break-system-packages numpy pillow moviepy imageio-ffmpeg`)
+   before rendering; expect a FULL re-render (scene caches gone).
+8. **Standing product rules** (never re-ask): 1080×1920, ~5–7 min, all 20
    books, contact `Contact us at 0748 227 571 · www.nenopublishers.co.ke`
    every frame, books raw (no color enhancement), no cards/gold/dashes/lines/
    diamonds/number badges, 5 reference videos are the sole design authority,
