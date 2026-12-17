@@ -19,3 +19,7 @@ outro*.png
 asset_*.png
 bg_song.wav
 Neno Publishers - Complete Book Portfolio.mp4
+
+# transient x264 2-pass logs
+ffmpeg2pass-0.log*
+__pycache__/
