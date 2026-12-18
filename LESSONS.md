@@ -264,3 +264,33 @@ the standing rule**.
    inserted window; montage frames need contact-line blue pixels, logo
    white block, cyan bar, no blacks; audio rms non-zero at both seams;
    resume diff vs source ≤ ~5 (encode noise).
+
+## 9. Original-style transitions (r10 v2)
+
+1. The source video has ZERO hard cuts: every book change is a LINEAR
+   cross-dissolve of **0.47 s (14 frames @30 fps)** — measured at book01→02
+   (α 0.91→0.01 over t=22.02→22.48, residual 3.8–6.5/255) and book19→20
+   (319.03→319.47). Mix-alpha formula: `α = ⟨F−refB, refA−refB⟩/‖refA−refB‖²`.
+2. Locate the insertion window by HISTOGRAM SIMILARITY, not linear-mix α:
+   static-ref α fails near the book20→outro boundary because both slots
+   animate (α stuck at 1.13 / 0.73 plateaus). Rule: `sim20 ≥ 0.60` last
+   frame = T0 (335.533), first `simOutro ≥ 0.90` after it = T1 (335.967),
+   sanity `0.3 ≤ T1−T0 ≤ 1.0` → the original's own 0.43 s dissolve window.
+3. Transition-preserving insert: partA `-t T0` (ends on the last PURE
+   book20 frame) + montage = head-dissolve (book20 ref → photo0, 14
+   frames) + core 25.4 s + tail-dissolve (photo9 → outro ref, 14 frames)
+   + partB `-ss T1` (starts on the first PURE outro frame) → concat `-c
+   copy`. Every seam is now a linear cross-dissolve in the original's
+   style, and no original transition frame is destroyed.
+4. Bed = original audio `[T1 − montage_total, T1]` with a 0.4 s in-fade
+   only: music is sample-continuous into the outro (outro join rms
+   0.137/0.164), and no fade-out click at the outro seam.
+5. QC the dissolves: α-ramp vs ideal `1−k/13` error ≤0.15 at both seams
+   (v2: 0.049 head / 0.150 tail). `-ss` sampling can return DUPLICATE
+   frames at 1/30 s steps (seek rounding) — when profiling diffs, expect
+   alternating `diff=0` rows and dedupe.
+6. Drive tools changed schema this session: `upload_file` / `make_public`
+   / `list_permissions` take FLAT args (`file_path`, `name`, `parents` /
+   `file_id`, `role`, `allow_file_discovery`), not `{input:{…}}`; `name`
+   is required on upload. A wrong shape returns `invalid_request` listing
+   the allowed properties — read them and retry.

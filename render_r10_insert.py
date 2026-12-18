@@ -45,33 +45,41 @@ def frame_at(t):
     return np.frombuffer(raw, np.uint8).reshape(H, W, 3)
 
 
-def find_cut():
-    """Last frame of book20 = first frame whose argmax leaves cover20,
-    scanning 330..342 s at 6 fps against the local cover histograms."""
+def find_bounds():
+    """Locate T0 (last PURE book20 frame) and T1 (first PURE outro frame)
+    via histogram similarity: sim20 >= 0.60 holds through the slot, then
+    collapses mid-dissolve; simOutro jumps to >= 0.90 when the outro is
+    fully present. Measured on this source: T0=335.50, T1=335.97 ->
+    0.47 s dissolve, the same linear cross-dissolve the original uses
+    between books (measured ~0.47 s / 14 frames @30 fps at book01->02 and
+    book19->20). We replace that one dissolve with dissolve -> montage ->
+    dissolve, so every boundary keeps the original transition style."""
     covers = sorted(glob.glob("assets/books/*.jpg"))
 
     def hist(img, n=8):
-        a = np.asarray(Image.fromarray(img).convert("RGB").resize((64, 64)), np.uint8)
+        a = np.clip(np.asarray(img), 0, 255).astype(np.uint8)
+        a = np.asarray(Image.fromarray(a).convert("RGB").resize((64, 64)), np.uint8)
         h, _ = np.histogramdd(a.reshape(-1, 3), bins=n, range=[(0, 256)] * 3)
         return h / h.sum()
 
-    ch = [hist(np.asarray(Image.open(p).convert("RGB"))) for p in covers]
-    ch = np.array(ch)
-    last_book20 = None
-    t = 330.0
-    while t <= 342.0:
-        f = frame_at(t)
-        fh = hist(f)
-        S = np.minimum(fh[None, :], ch).sum(axis=(1, 2, 3))
-        a = int(S.argmax())
-        if a == 19:  # cover 20 (0-based)
-            last_book20 = t
-        elif last_book20 is not None and t - last_book20 > 0.5:
+    c20 = hist(np.asarray(Image.open(covers[19]).convert("RGB")))
+    outro_ref = hist(frame_at(342.0))
+    T0 = T1 = None
+    t = 334.5
+    while t <= 337.5:
+        F = frame_at(t)
+        s20 = float(np.minimum(hist(F), c20).sum())
+        so = float(np.minimum(hist(F), outro_ref).sum())
+        if s20 >= 0.60:
+            T0 = t
+        if T0 is not None and t > T0 and so >= 0.90:
+            T1 = t
             break
-        t += 1 / 6
-    if last_book20 is None:
-        raise RuntimeError("book20 slot not found near 335 s")
-    return last_book20 + 0.18  # cut just after book20's last frame
+        t += 1 / 30
+    if T0 is None or T1 is None or not (0.3 <= T1 - T0 <= 1.0):
+        raise RuntimeError(f"bounds not found T0={T0} T1={T1}")
+    print(f"bounds T0={T0:.3f} T1={T1:.3f} dissolve={T1-T0:.3f}s")
+    return T0, T1
 
 
 def build_background(intro):
@@ -154,34 +162,47 @@ def compose(bg, photo, s, title_f, tag_f, con_f, y0=330, y1=670, x0=30, x1=450):
     return fr
 
 
-def render_montage(bg, photos, out_v, out_a, dur_total, bed_audio):
+def render_montage(bg, photos, out_v, out_a, core_dur, bed_audio, head_ref, tail_ref):
+    """Montage = [0.47 s dissolve from book20] + [photo core] + [0.47 s
+    dissolve into the outro] — the same linear cross-dissolve the original
+    uses between books (measured ~0.47 s / 14 frames @30 fps)."""
     title_f = ImageFont.truetype(F_BOLD, 26)
     tag_f = ImageFont.truetype(F_IT, 17)
     con_f = ImageFont.truetype(F_SEMI, 13)
     n = len(photos)
-    fade = 0.4
-    dwell = (dur_total + fade * (n - 1)) / n  # per-photo dwell
+    fade = 0.47  # original's transition length
+    dwell = (core_dur + fade * (n - 1)) / n  # per-photo dwell
+    step = dwell - fade
     frames_dir = os.path.join(OUTDIR, "frames")
     shutil.rmtree(frames_dir, ignore_errors=True)
     os.makedirs(frames_dir, exist_ok=True)
     imgs = [Image.open(p).convert("RGB") for p in photos]
-    total_frames = int(round(dur_total * FPS))
-    print(f"dwell={dwell:.3f}s frames={total_frames}")
+    total = fade + core_dur + fade
+    total_frames = int(round(total * FPS))
+    lt_end = core_dur - (n - 1) * step  # photo9 local time at core end
+    s_last = 1.0 + 0.06 * min(1.0, lt_end / dwell)
+    print(f"dwell={dwell:.3f}s total={total:.3f}s frames={total_frames}")
     for i in range(total_frames):
         t = i / FPS
-        # which photo + local time
-        # segment k occupies [k*(dwell-fade), k*(dwell-fade)+dwell]
-        step = dwell - fade
-        k = min(int(t // step), n - 1)
-        lt = t - k * step
-        s = 1.0 + 0.06 * min(1.0, lt / dwell)
-        base = compose(bg, imgs[k], s, title_f, tag_f, con_f)
-        if lt < fade and k > 0:
-            a = lt / fade
-            prev_t = lt + step  # previous photo's local time
-            s2 = 1.0 + 0.06 * min(1.0, prev_t / dwell)
-            prev = compose(bg, imgs[k - 1], s2, title_f, tag_f, con_f)
-            base = Image.blend(prev, base, a)
+        if t < fade:  # head: book20 -> photo0
+            a = t / fade
+            base = Image.blend(head_ref, compose(bg, imgs[0], 1.0, title_f, tag_f, con_f), a)
+        elif t < fade + core_dur:  # photo core
+            tc = t - fade
+            k = min(int(tc // step), n - 1)
+            lt = tc - k * step
+            s = 1.0 + 0.06 * min(1.0, lt / dwell)
+            base = compose(bg, imgs[k], s, title_f, tag_f, con_f)
+            if lt < fade and k > 0:
+                a = lt / fade
+                prev_t = lt + step
+                s2 = 1.0 + 0.06 * min(1.0, prev_t / dwell)
+                prev = compose(bg, imgs[k - 1], s2, title_f, tag_f, con_f)
+                base = Image.blend(prev, base, a)
+        else:  # tail: photo9 -> outro
+            a = (t - fade - core_dur) / fade
+            base = Image.blend(compose(bg, imgs[n - 1], s_last, title_f, tag_f, con_f),
+                               tail_ref, a)
         base.save(os.path.join(frames_dir, f"f{i:05d}.png"))
         if i % 150 == 0:
             print("frame", i, flush=True)
@@ -211,26 +232,30 @@ def main():
         if not os.path.exists(p):
             raise FileNotFoundError(p)
 
-    cut = find_cut()
-    print("CUT =", cut)
-    dur_total = 25.4
-    # montage bed = original audio [cut-25, cut]
+    T0, T1 = find_bounds()
+    core_dur = 25.4
+    fade = 0.47
+    total = core_dur + 2 * fade
+    head_ref = Image.fromarray(frame_at(T0).astype(np.uint8))
+    tail_ref = Image.fromarray(frame_at(T1).astype(np.uint8))
+    # montage bed = original audio [T1-total, T1] so the outro join is
+    # perfectly continuous (bed ends exactly where partB starts)
     bed = os.path.join(OUTDIR, "bed.wav")
-    sh([FF, "-y", "-loglevel", "error", "-ss", f"{cut - dur_total:.3f}",
-        "-t", f"{dur_total:.3f}", "-i", SRC, "-vn",
-        "-af", f"afade=t=in:d=0.4,afade=t=out:st={dur_total - 0.4:.3f}:d=0.4",
+    sh([FF, "-y", "-loglevel", "error", "-ss", f"{T1 - total:.3f}",
+        "-t", f"{total:.3f}", "-i", SRC, "-vn",
+        "-af", f"afade=t=in:d=0.4",
         "-c:a", "pcm_s16le", bed])
     out_v = os.path.join(OUTDIR, "montage.mp4")
-    render_montage(bg, photos, out_v, None, dur_total, bed)
+    render_montage(bg, photos, out_v, None, core_dur, bed, head_ref, tail_ref)
 
-    # split original (re-encode both parts with the montage's exact params)
+    # split original at the PURE frames around its own dissolve
     enc = ["-c:v", "libx264", "-profile:v", "high", "-pix_fmt", "yuv420p",
            "-r", str(FPS), "-b:v", "450k", "-maxrate", "560k", "-bufsize", "900k",
            "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2"]
     partA = os.path.join(OUTDIR, "partA.mp4")
     partB = os.path.join(OUTDIR, "partB.mp4")
-    sh([FF, "-y", "-loglevel", "error", "-i", SRC, "-t", f"{cut:.3f}", *enc, partA])
-    sh([FF, "-y", "-loglevel", "error", "-ss", f"{cut:.3f}", "-i", SRC, *enc, partB])
+    sh([FF, "-y", "-loglevel", "error", "-i", SRC, "-t", f"{T0:.3f}", *enc, partA])
+    sh([FF, "-y", "-loglevel", "error", "-ss", f"{T1:.3f}", "-i", SRC, *enc, partB])
     # concat
     lst = os.path.join(OUTDIR, "concat.txt")
     with open(lst, "w") as f:
@@ -241,7 +266,7 @@ def main():
         "-i", lst, "-c", "copy", "-movflags", "+faststart", final])
     for p in (partA, partB, out_v, bed):
         pass
-    print("FINAL", final, os.path.getsize(final), "cut", cut)
+    print("FINAL", final, os.path.getsize(final), "T0", T0, "T1", T1)
 
 
 if __name__ == "__main__":
