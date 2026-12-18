@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 FF = imageio_ffmpeg.get_ffmpeg_exe()
 SRC = "google_drive/Neno Publishers - Complete Book Portfolio.mp4"
-OUT = "output/_work/r10/thumbnail_r10.png"
+OUT = "output/_work/r10/thumbnail_r10_v2.png"
 W, H = 1080, 1920
 S = 2.25  # 480x854 -> 1080x1920
 
@@ -111,10 +111,6 @@ def main():
     f2 = fit_font(t2, f"{FDIR}/Poppins-Bold.ttf", 46, W - 140)
     d.text(((W - f2.getlength(t2)) / 2, y), t2, font=f2, fill=INK)
     y += int(f2.size * 1.3)
-    t3 = "Featuring all 20 titles"
-    f3 = ImageFont.truetype(f"{FDIR}/Poppins-Medium.ttf", 36)
-    d.text(((W - f3.getlength(t3)) / 2, y), t3, font=f3, fill=GRAY)
-    y += int(f3.size * 1.6)
 
     # --- all 20 covers, 5 x 4 grid ---
     import glob
