@@ -1,0 +1,16 @@
+# generated renders, audio, video and downloaded sources (kept out of Git)
+*.mp4
+*.wav
+*.ogg
+*.zip
+*.glb
+*.blend
+anim/shot*/
+out/
+sfx_wav/
+sources/
+assets/models_blender/
+assets/models_cc0/
+assets/textures_cc0/
+frames/
+probe/
