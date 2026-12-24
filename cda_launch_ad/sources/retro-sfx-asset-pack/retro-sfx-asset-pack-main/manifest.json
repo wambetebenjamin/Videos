@@ -1,0 +1,142 @@
+[
+  {
+    "file": "sfx/coin.wav",
+    "duration_sec": 0.18,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/jump.wav",
+    "duration_sec": 0.25,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/powerup.wav",
+    "duration_sec": 0.4,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/hit.wav",
+    "duration_sec": 0.15,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/explosion.wav",
+    "duration_sec": 0.6,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/laser.wav",
+    "duration_sec": 0.2,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/select.wav",
+    "duration_sec": 0.08,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/confirm.wav",
+    "duration_sec": 0.12,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/cancel.wav",
+    "duration_sec": 0.15,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/gameover.wav",
+    "duration_sec": 0.8,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/levelup.wav",
+    "duration_sec": 0.48,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/heal.wav",
+    "duration_sec": 0.35,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/dash.wav",
+    "duration_sec": 0.2,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/click.wav",
+    "duration_sec": 0.03,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/error.wav",
+    "duration_sec": 0.25,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/pickup.wav",
+    "duration_sec": 0.15,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/door.wav",
+    "duration_sec": 0.3,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/splash.wav",
+    "duration_sec": 0.4,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/wind.wav",
+    "duration_sec": 0.5,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  },
+  {
+    "file": "sfx/alarm.wav",
+    "duration_sec": 0.5,
+    "sample_rate": 22050,
+    "channels": 1,
+    "format": "WAV 16-bit PCM"
+  }
+]
